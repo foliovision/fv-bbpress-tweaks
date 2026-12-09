@@ -733,6 +733,9 @@ The %sitename% Team',
       } else {
         // file_put_contents(ABSPATH.'fv_add_forum_participant.log',date('r')." ----:\n".var_export($aData,true)."\n".var_export($data,true)."\n",FILE_APPEND);    
         $iUserID = $this->fv_add_forum_participant( $aData );
+        if( $iUserID && !is_wp_error( $iUserID ) ) {
+          bbPressModeration::guest_cookie_set( $strMail );
+        }
       }
 
     }
@@ -857,8 +860,11 @@ The %sitename% Team',
     $res = add_post_meta( $iPostIDtoFix, '_fv_user_imported', 'automatically assigned topic/reply to user ' . $user_id , true );
 
     $strWebsite = trim( $strWebsite );
-    if( !empty( $strWebsite ) ) {
-      $objUser = get_userdata( $user_id );
+    $objUser = get_userdata( $user_id );
+
+    // A guest who only typed the email of an existing account must not change its profile
+    $bOwnsAccount = is_user_logged_in() || ( $objUser && bbPressModeration::guest_cookie_is_valid( $objUser->user_email ) );
+    if( !empty( $strWebsite ) && $bOwnsAccount ) {
       if( !isset( $objUser->user_url ) || empty( $objUser->user_url ) || $objUser->user_url !== $strWebsite ) {
         $objUser->user_url = $strWebsite;
         wp_update_user( $objUser );

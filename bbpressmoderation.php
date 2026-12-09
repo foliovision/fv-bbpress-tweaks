@@ -27,6 +27,9 @@ class bbPressModeration {
   const TD = 'bbpressmoderation'; 
   
   var $cookie = false;
+
+  // Posts made from this browser as a guest under the email of an already existing account
+  var $guest_post_ids = array();
   
   var $sEmail = false;
   
@@ -175,10 +178,58 @@ class bbPressModeration {
     return $can;
   }
   
+  /**
+   * The email cookie alone can be set by anyone, so it only identifies the
+   * original poster together with the signature cookie set by guest_cookie_set().
+   */
   function cookie_check() {
-    if( isset($_COOKIE['comment_author_email_'.COOKIEHASH]) ) {
-      $this->cookie = $_COOKIE['comment_author_email_'.COOKIEHASH];
+    $name = 'comment_author_email_'.COOKIEHASH;
+    if( isset( $_COOKIE[ $name ] ) && is_string( $_COOKIE[ $name ] ) ) {
+      $email = wp_unslash( $_COOKIE[ $name ] );
+      if( self::guest_cookie_is_valid( $email ) ) {
+        $this->cookie = $email;
+      }
     }
+
+    // The new cookie has list of post IDs that is also checked in the hash.
+    $name = self::guest_posts_cookie_name();
+    if( isset( $_COOKIE[ $name ] ) && is_string( $_COOKIE[ $name ] ) ) {
+      $parts = explode( '|', $_COOKIE[ $name ] );
+      if( 2 === count( $parts ) && hash_equals( self::guest_posts_cookie_hash( $parts[0] ), $parts[1] ) ) {
+        $this->guest_post_ids = array_map( 'strval', wp_parse_id_list( $parts[0] ) );
+      }
+    }
+  }
+
+  static function guest_posts_cookie_name() {
+    return 'fv_bbp_guest_posts_'.COOKIEHASH;
+  }
+
+  // List of post IDs gets hashed to create a signature.
+  static function guest_posts_cookie_hash( $ids ) {
+    return hash_hmac( 'sha256', 'posts:'.$ids, wp_salt( 'auth' ) );
+  }
+
+  /**
+   * Let this browser see a single post it just made, without giving it
+   * access to the other posts of the account the email belongs to.
+   */
+  function guest_posts_add( $post_id ) {
+    $this->guest_post_ids[] = (string) (int) $post_id;
+    $this->guest_post_ids   = array_slice( array_unique( $this->guest_post_ids ), -50 );
+    $this->aHidden          = array();
+
+    if( headers_sent() ) {
+      return;
+    }
+    $lifetime = (int) apply_filters( 'comment_cookie_lifetime', 30000000 );
+    $secure   = ( 'https' === wp_parse_url( home_url(), PHP_URL_SCHEME ) );
+    $ids      = implode( ',', $this->guest_post_ids );
+    setcookie( self::guest_posts_cookie_name(), $ids.'|'.self::guest_posts_cookie_hash( $ids ), time() + $lifetime, COOKIEPATH, COOKIE_DOMAIN, $secure, true );
+  }
+
+  function has_guest_identity() {
+    return !empty( $this->cookie ) || !empty( $this->guest_post_ids );
   }
 
   /**
@@ -192,7 +243,7 @@ class bbPressModeration {
    * @return bool
    */
   function topic_public_for_cookied_author( $is_public, $topic_id ) {
-    if ( $is_public || empty( $this->cookie ) ) {
+    if ( $is_public || ! $this->has_guest_identity() ) {
       return (bool) $is_public;
     }
 
@@ -214,6 +265,14 @@ class bbPressModeration {
    * @return bool
    */
   function topic_belongs_to_cookie( $topic_id ) {
+    if ( in_array( (string) (int) $topic_id, $this->guest_post_ids, true ) ) {
+      return true;
+    }
+
+    if ( empty( $this->cookie ) ) {
+      return false;
+    }
+
     foreach ( array( '_fv_bbp_anonymous_email', '_bbp_anonymous_email' ) as $meta_key ) {
       $anonymous_email = get_post_meta( $topic_id, $meta_key, true );
       if ( $anonymous_email && $anonymous_email === $this->cookie ) {
@@ -243,7 +302,7 @@ class bbPressModeration {
    * @return array
    */
   function allow_cookied_author_read_topic( $caps, $cap, $user_id, $args ) {
-    if ( 'read_topic' !== $cap || empty( $this->cookie ) || empty( $args[0] ) ) {
+    if ( 'read_topic' !== $cap || ! $this->has_guest_identity() || empty( $args[0] ) ) {
       return $caps;
     }
 
@@ -252,6 +311,33 @@ class bbPressModeration {
     }
 
     return $caps;
+  }
+
+  static function guest_cookie_name() {
+    return 'fv_bbp_guest_'.COOKIEHASH;
+  }
+
+  static function guest_cookie_hash( $email ) {
+    return hash_hmac( 'sha256', strtolower( trim( $email ) ), wp_salt( 'auth' ) );
+  }
+
+  static function guest_cookie_is_valid( $email ) {
+    $name = self::guest_cookie_name();
+    if( !is_string( $email ) || '' === trim( $email ) || !isset( $_COOKIE[ $name ] ) || !is_string( $_COOKIE[ $name ] ) ) {
+      return false;
+    }
+    return hash_equals( self::guest_cookie_hash( $email ), $_COOKIE[ $name ] );
+  }
+
+  static function guest_cookie_set( $email ) {
+    if( headers_sent() ) {
+      return;
+    }
+    $lifetime = (int) apply_filters( 'comment_cookie_lifetime', 30000000 );
+    $secure   = ( 'https' === wp_parse_url( home_url(), PHP_URL_SCHEME ) );
+    $hash     = self::guest_cookie_hash( $email );
+    setcookie( self::guest_cookie_name(), $hash, time() + $lifetime, COOKIEPATH, COOKIE_DOMAIN, $secure, true );
+    $_COOKIE[ self::guest_cookie_name() ] = $hash;
   }
   
   function fix_forum_from_address() {
@@ -295,11 +381,11 @@ class bbPressModeration {
     }
 
     $topic_id = bbp_get_topic_id();
-    if ( $this->cookie && $topic_id && $this->topic_belongs_to_cookie( $topic_id ) && bbp_is_topic_open( $topic_id ) && bbp_is_forum_open( bbp_get_topic_forum_id( $topic_id ) ) && bbp_current_user_can_publish_replies() ) {
+    if ( $this->has_guest_identity() && $topic_id && $this->topic_belongs_to_cookie( $topic_id ) && bbp_is_topic_open( $topic_id ) && bbp_is_forum_open( bbp_get_topic_forum_id( $topic_id ) ) && bbp_current_user_can_publish_replies() ) {
       return true;
     }
 
-    if (!$this->cookie)
+    if ( ! $this->has_guest_identity() )
       return $can;
     global $post;
     if ( !in_array($post->ID, $this->get_hidden_ids() ) ) {
@@ -321,7 +407,7 @@ class bbPressModeration {
      * Figure out which topics and replies should not be hidden as they are authored
      * by the logged by the user matching the email address stored in cookie.
      */
-    $cookie_show_ids = array();
+    $cookie_show_ids = is_user_logged_in() ? array() : $this->guest_post_ids;
     if (!is_user_logged_in() && $this->cookie) {
 
       // Get topics and replies stored against this anonymous email.
@@ -1413,7 +1499,7 @@ class bbPressModeration {
     if (!$retval) return $retval;
     
     $topic_id = bbp_get_topic_id();
-    if ( $this->cookie && $topic_id && $this->topic_belongs_to_cookie( $topic_id ) ) {
+    if ( $this->has_guest_identity() && $topic_id && $this->topic_belongs_to_cookie( $topic_id ) ) {
       return $retval;
     }
     
@@ -1424,6 +1510,10 @@ class bbPressModeration {
     global $post;
 
     if( $this->cookie && ! empty( $post->ID ) && get_post_meta($post->ID,'_fv_bbp_anonymous_email',true) == $this->cookie ) {
+      return;
+    }
+
+    if( ! empty( $post->ID ) && in_array( (string) $post->ID, $this->guest_post_ids, true ) ) {
       return;
     }
     
@@ -1501,7 +1591,7 @@ class bbPressModeration {
       return;
     }
 
-    $this->remember_anonymous_email( $anonymous_data );
+    $this->remember_anonymous_email( $anonymous_data, $topic_id );
 
     bbp_redirect( bbp_get_topic_permalink( $topic_id ) );
   }
@@ -1517,7 +1607,7 @@ class bbPressModeration {
       return;
     }
 
-    $this->remember_anonymous_email( $anonymous_data );
+    $this->remember_anonymous_email( $anonymous_data, $reply_id );
 
     bbp_redirect( bbp_get_reply_url( $reply_id ) );
   }
@@ -1527,12 +1617,25 @@ class bbPressModeration {
    *
    * @param array|bool $anonymous_data Anonymous author data.
    */
-  function remember_anonymous_email( $anonymous_data = false ) {
-    if ( ! empty( $this->cookie ) || ! is_array( $anonymous_data ) || empty( $anonymous_data['bbp_anonymous_email'] ) ) {
+  function remember_anonymous_email( $anonymous_data = false, $post_id = 0 ) {
+    if ( ! is_array( $anonymous_data ) || empty( $anonymous_data['bbp_anonymous_email'] ) ) {
       return;
     }
 
-    $this->cookie = $anonymous_data['bbp_anonymous_email'];
+    $email = $anonymous_data['bbp_anonymous_email'];
+
+    // An email without an account gets the signed cookie here; a new account got it when it was created.
+    if ( ! email_exists( $email ) ) {
+      self::guest_cookie_set( $email );
+    }
+
+    if ( self::guest_cookie_is_valid( $email ) ) {
+      if ( empty( $this->cookie ) ) {
+        $this->cookie = $email;
+      }
+    } else if ( $post_id ) {
+      $this->guest_posts_add( $post_id );
+    }
   }
   
   /**
