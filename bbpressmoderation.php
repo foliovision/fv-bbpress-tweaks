@@ -611,7 +611,7 @@ class bbPressModeration {
         $hidden_ids = array();
       }
 
-        // See the content if it belongs to you
+      // See the content if it belongs to you
       if ( ! in_array( $post_id, $hidden_ids ) && ! in_array( $post->post_parent, $hidden_ids ) ) {
         return __('(Awaiting moderation)', self::TD) . '<br />' . $content;
       }
@@ -1472,7 +1472,8 @@ class bbPressModeration {
     $reply_id = bbp_get_reply_id( $reply_id );
     
     $this->notify_admin($reply_id);
-  
+
+    $this->redirect_pending_reply( $reply_id, $anonymous_data );
   }
   
   /**
@@ -1487,7 +1488,56 @@ class bbPressModeration {
     $topic_id = bbp_get_topic_id( $topic_id );
     
     $this->notify_admin($topic_id);
-  
+
+    $this->redirect_pending_topic( $topic_id, $anonymous_data );
+  }
+
+  /**
+   * Send the author to a topic that was just held for moderation.
+   *
+   * bbPress 2.6.20 stays on the forum page for a pending topic. The slug already
+   * exists, and the author cookie is set in this request.
+   *
+   * @param int        $topic_id       Topic ID.
+   * @param array|bool $anonymous_data Anonymous author data from the new-topic handler.
+   */
+  function redirect_pending_topic( $topic_id, $anonymous_data = false ) {
+    if ( ! bbp_is_topic_pending( $topic_id ) ) {
+      return;
+    }
+
+    $this->remember_anonymous_email( $anonymous_data );
+
+    bbp_redirect( bbp_get_topic_permalink( $topic_id ) );
+  }
+
+  /**
+   * Send the author to a reply that was just held for moderation.
+   *
+   * @param int        $reply_id       Reply ID.
+   * @param array|bool $anonymous_data Anonymous author data from the new-reply handler.
+   */
+  function redirect_pending_reply( $reply_id, $anonymous_data = false ) {
+    if ( ! bbp_is_reply_pending( $reply_id ) ) {
+      return;
+    }
+
+    $this->remember_anonymous_email( $anonymous_data );
+
+    bbp_redirect( bbp_get_reply_url( $reply_id ) );
+  }
+
+  /**
+   * Keep the email from this request available before the new cookie is sent back.
+   *
+   * @param array|bool $anonymous_data Anonymous author data.
+   */
+  function remember_anonymous_email( $anonymous_data = false ) {
+    if ( ! empty( $this->cookie ) || ! is_array( $anonymous_data ) || empty( $anonymous_data['bbp_anonymous_email'] ) ) {
+      return;
+    }
+
+    $this->cookie = $anonymous_data['bbp_anonymous_email'];
   }
   
   /**
