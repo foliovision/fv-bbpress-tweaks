@@ -117,7 +117,8 @@ class bbPressModeration {
     }
     
     add_action( 'init', array( $this, 'cookie_check' ) );
-
+    add_filter( 'bbp_is_topic_public', array( $this, 'topic_public_for_cookied_author' ), 10, 2 );
+    add_filter( 'bbp_map_topic_meta_caps', array( $this, 'allow_cookied_author_read_topic' ), 10, 4 );
     // Ensure slugs are generated for topics/replies on insert/update if missing
     add_filter( 'wp_insert_post_data', array( $this, 'pending_post_add_name' ), 10, 2 );
     
@@ -179,6 +180,79 @@ class bbPressModeration {
       $this->cookie = $_COOKIE['comment_author_email_'.COOKIEHASH];
     }
   }
+
+  /**
+   * Treat a topic as public when it belongs to the visitor identified by the comment author email cookie.
+   *
+   * bbPress 2.6.20 skips the single-topic shortcode when the topic is not public and the visitor
+   * cannot read_topic. Logged-out posters are recognized by comment_author_email_*.
+   *
+   * @param bool $is_public Whether the topic is public.
+   * @param int  $topic_id  Topic ID.
+   * @return bool
+   */
+  function topic_public_for_cookied_author( $is_public, $topic_id ) {
+    if ( $is_public || empty( $this->cookie ) ) {
+      return (bool) $is_public;
+    }
+
+    $topic_id = (int) $topic_id;
+    if ( empty( $topic_id ) || ! $this->topic_belongs_to_cookie( $topic_id ) ) {
+      return (bool) $is_public;
+    }
+
+    return true;
+  }
+
+  /**
+   * Whether a topic was posted by the email address stored in the comment author cookie.
+   *
+   * Anonymous topics keep the address in _bbp_anonymous_email. Participant importing
+   * copies that value to _fv_bbp_anonymous_email and assigns the topic to that user.
+   *
+   * @param int $topic_id Topic ID.
+   * @return bool
+   */
+  function topic_belongs_to_cookie( $topic_id ) {
+    foreach ( array( '_fv_bbp_anonymous_email', '_bbp_anonymous_email' ) as $meta_key ) {
+      $anonymous_email = get_post_meta( $topic_id, $meta_key, true );
+      if ( $anonymous_email && $anonymous_email === $this->cookie ) {
+        return true;
+      }
+    }
+
+    $topic = get_post( $topic_id );
+    if ( empty( $topic->post_author ) ) {
+      return false;
+    }
+
+    $user = get_user_by( 'email', $this->cookie );
+    return $user && (int) $user->ID === (int) $topic->post_author;
+  }
+
+  /**
+   * Let the cookied author read their own pending topic.
+   *
+   * A non-public topic maps read_topic to the spectate capability. A logged-out
+   * visitor does not have that capability, so creating a reply is rejected.
+   *
+   * @param array  $caps    Mapped capabilities.
+   * @param string $cap     Capability being checked.
+   * @param int    $user_id User ID.
+   * @param array  $args    Additional arguments. Topic ID is the first element for read_topic.
+   * @return array
+   */
+  function allow_cookied_author_read_topic( $caps, $cap, $user_id, $args ) {
+    if ( 'read_topic' !== $cap || empty( $this->cookie ) || empty( $args[0] ) ) {
+      return $caps;
+    }
+
+    if ( $this->topic_belongs_to_cookie( (int) $args[0] ) ) {
+      return array( 'exist' );
+    }
+
+    return $caps;
+  }
   
   function fix_forum_from_address() {
     return $this->sEmail;
@@ -220,6 +294,11 @@ class bbPressModeration {
       return true;
     }
 
+    $topic_id = bbp_get_topic_id();
+    if ( $this->cookie && $topic_id && $this->topic_belongs_to_cookie( $topic_id ) && bbp_is_topic_open( $topic_id ) && bbp_is_forum_open( bbp_get_topic_forum_id( $topic_id ) ) && bbp_current_user_can_publish_replies() ) {
+      return true;
+    }
+
     if (!$this->cookie)
       return $can;
     global $post;
@@ -245,8 +324,11 @@ class bbPressModeration {
     $cookie_show_ids = array();
     if (!is_user_logged_in() && $this->cookie) {
 
-      // Get replies by matching _fv_bbp_anonymous_email postmeta
-      $anonymous_replies = $wpdb->get_col("SELECT post_id FROM $wpdb->postmeta WHERE meta_key = '_fv_bbp_anonymous_email' AND meta_value = '" . esc_sql($this->cookie) . "' ");
+      // Get topics and replies stored against this anonymous email.
+      $anonymous_replies = $wpdb->get_col( $wpdb->prepare(
+        "SELECT post_id FROM $wpdb->postmeta WHERE meta_key IN ( '_fv_bbp_anonymous_email', '_bbp_anonymous_email' ) AND meta_value = %s",
+        $this->cookie
+      ) );
 
       if ( $anonymous_replies ) {
         $cookie_show_ids = array_merge($cookie_show_ids, $anonymous_replies);
@@ -522,12 +604,19 @@ class bbPressModeration {
       if (current_user_can('moderate')) {
         // Admin can see body
         return __('(Awaiting moderation)', self::TD) . '<br />' . $content;
-      } elseif ( !empty( $this->get_hidden_ids() ) || ( !in_array($post_id , $this->get_hidden_ids() && !in_array($post->post_parent , $this->get_hidden_ids() ) ) ) ) {
-        // See the content if it belongs to you
-        return __('(Awaiting moderation)', self::TD) . '<br />' . $content;
-      } else {
-        return __('(Awaiting moderation)', self::TD);//TODO does this ever get rendered? Seems like these are excluded from the query
       }
+
+      $hidden_ids = $this->get_hidden_ids();
+      if ( ! is_array( $hidden_ids ) ) {
+        $hidden_ids = array();
+      }
+
+        // See the content if it belongs to you
+      if ( ! in_array( $post_id, $hidden_ids ) && ! in_array( $post->post_parent, $hidden_ids ) ) {
+        return __('(Awaiting moderation)', self::TD) . '<br />' . $content;
+      }
+
+      return __('(Awaiting moderation)', self::TD);
     }
     
     return $content;
@@ -1329,6 +1418,9 @@ class bbPressModeration {
     if (!$retval) return $retval;
     
     $topic_id = bbp_get_topic_id();
+    if ( $this->cookie && $topic_id && $this->topic_belongs_to_cookie( $topic_id ) ) {
+      return $retval;
+    }
     
     return ('publish' == bbp_get_topic_status($topic_id));
   }
