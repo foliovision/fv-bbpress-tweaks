@@ -676,7 +676,6 @@ class bbPressModeration {
     $strMethod = "bbp_get_{$post->post_type}_approve_link";
     $actions['approve_post'] = $this->$strMethod( $post->ID, false, false );
     $actions['approve_all_posts'] = $this->$strMethod( $post->ID, true, false );
-    //var_dump( $actions, $post ); die();
     
     return $actions;
   }
@@ -992,7 +991,6 @@ class bbPressModeration {
       $message = array();
       switch ( $action ) {
         case 'bbp_approve_reply' :
-          die('tu sa to robi?');
           check_ajax_referer( 'approve-reply_' . $reply_id );
           
           $success  = $this->bbp_approve_reply( $reply_id );
@@ -1246,9 +1244,6 @@ class bbPressModeration {
     $header = array( 'From: ' . get_bloginfo( 'name' ) . ' <' . $from_email . '>' );
     
     $header[] = 'Bcc: ' . $reply_author_email;
-    
-    //var_dump($reply_author_email, $subject, $message, $header);
-    //die();
     
     // Send notification email
     wp_mail( $reply_author_email, $subject, $message, $header );

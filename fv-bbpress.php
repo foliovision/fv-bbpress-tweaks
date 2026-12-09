@@ -623,14 +623,6 @@ The %sitename% Team',
     if( isset($query->query['post_type']) && $query->query['post_type'] == 'topic' ) {
       $query->query_vars['post_status'] = 'publish,pending';
     }
-
-    if( false && $query->query['post_type'] == 'topic' ) {
-      var_dump($this->cookie, 'comment_author_email_'.COOKIEHASH, $_COOKIE);
-      $this->cookie_check();
-      var_dump($this->cookie, $query);
-      die('poiu');
-    }
-/**/
   }
 
 
@@ -706,8 +698,6 @@ The %sitename% Team',
     if( false !== $anonymous_data && 0 !== $topic_author ) {
       $this->fv_fix_new_topicorreply( $topic_author, $topic_id, $anonymous_data["bbp_anonymous_website"] );
     }
-    //    add_option('fv_bbpress_rewrite_rules_flush', 'true');
-    //    var_dump( $anonymous_data, $topic_author );die('poiu');
   }
 
 
@@ -721,8 +711,6 @@ The %sitename% Team',
    */
   private function new_topicorreply( $data, $anonymous_data = false ) {
     if( empty($data) || $anonymous_data === false || $anonymous_data === 0 ) {
-      var_dump( $data, $anonymous_data );
-      echo 'something is missing';
       return 0;
     }
 
@@ -732,8 +720,6 @@ The %sitename% Team',
 
     $strMail = trim( $anonymous_data['bbp_anonymous_email'] );
     if( !isset( $strMail ) || empty( $strMail ) ) {
-      var_dump( $topic_id, $forum_id, $anonymous_data, $topicorreply_author, $reply_id );
-      echo 'mail was empty';
       return 0;
     }
 
@@ -971,16 +957,7 @@ The %sitename% Team',
       //wp_cache_set( 'fv_bbpress_topic_link-'.$post->ID, $link, 'fv_bbpress' );
     
     } elseif( is_object($post) && $post->post_type == 'reply' && in_array( $post->post_status, array( 'publish', 'pending' ) ) ) {
-      $link = home_url(bbp_get_root_slug().'/'.$this->get_link_recursively( get_post($post->post_parent) ) ); //.'#post-'.$post->ID;
-      /*if( $post->post_status == 'pending' && strlen($post->post_name) > 0 && !is_int($post->post_name) ) {  //  the pending replies somehow put the post name into the URL, so we need to strip that
-        $link = preg_replace( '~/'.$post->post_name.'(/?)$~', '$1', $link );
-      }  */    
-    
-      if( isset($_GET['martinv1']) ) {
-        echo 'forum_post_type_link reply '.$link."\n";
-        var_dump($link);
-        die();
-      }        
+      $link = home_url(bbp_get_root_slug().'/'.$this->get_link_recursively( get_post($post->post_parent) ) ); //.'#post-'.$post->ID;   
     }
     
 
