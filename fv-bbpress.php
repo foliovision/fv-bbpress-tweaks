@@ -292,7 +292,6 @@ The %sitename% Team',
     $search = "You are receiving this email because you subscribed to a forum topic.";
     $replace = "This email is just a notification. Please open the forum thread and reply there.";   
     $message = str_replace($search, $replace, $message);
-    //@file_put_contents( ABSPATH.'bbpress-msg.log', "================\n\n\n\n$message\n\n\n\n", FILE_APPEND );
 
     return $message;
   }
@@ -729,9 +728,8 @@ The %sitename% Team',
     $iUserID = email_exists( $strMail );
     if( false === $iUserID ) {
       if( isset($data['bbp_akismet_result']) && $data['bbp_akismet_result'] == 'true' ) {
-        // file_put_contents(ABSPATH.'fv_add_forum_participant_spam.log',date('r')." ----:\n".var_export($aData,true)."\n".var_export($data,true)."\n",FILE_APPEND);    
+
       } else {
-        // file_put_contents(ABSPATH.'fv_add_forum_participant.log',date('r')." ----:\n".var_export($aData,true)."\n".var_export($data,true)."\n",FILE_APPEND);    
         $iUserID = $this->fv_add_forum_participant( $aData );
         if( $iUserID && !is_wp_error( $iUserID ) ) {
           bbPressModeration::guest_cookie_set( $strMail );

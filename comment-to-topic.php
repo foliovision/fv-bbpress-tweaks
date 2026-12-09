@@ -192,7 +192,6 @@ class FvBbpressCommentToTopic {
     }
 
     $content = date('r')."\n".var_export( $data, true )."\n\n";
-    file_put_contents( ABSPATH.'fv-bbpress-comment-to-topic-'.md5( AUTH_SALT ), $content, FILE_APPEND );
   }
 
 
