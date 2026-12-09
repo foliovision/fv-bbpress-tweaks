@@ -800,7 +800,6 @@ The %sitename% Team',
     }
     
     add_user_meta( $user_id, '_fv_user_imported', 'automatically imported forum participant from aData '.var_export( $aData, true ), true );
-    add_user_meta( $user_id, '_fv_user_imported_p', 'fv'.$strGeneratedPW.'poiu', true );
 
     $objUser = new WP_User( $user_id );
     $strBBPRole = get_option( '_bbp_default_role', 'bbp_participant' );
